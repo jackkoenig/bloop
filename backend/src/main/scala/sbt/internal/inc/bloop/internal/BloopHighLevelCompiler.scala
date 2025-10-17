@@ -134,6 +134,8 @@ final class BloopHighLevelCompiler(
             _.addListener(baos)
           }
 
+          println(s"Compiling ${sources.mkString(", ")} with classpath ${classpath.mkString(", ")}")
+
           try {
             scalac.compile(
               sources.toArray,

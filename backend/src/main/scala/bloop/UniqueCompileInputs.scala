@@ -28,12 +28,12 @@ case class UniqueCompileInputs(
     MurmurHash3.stringHash(originProjectPath, scalaJarsHashCode)
   }
 
-  override def equals(other: Any): Boolean = {
-    other match {
-      case other: UniqueCompileInputs => this.hashCode == other.hashCode
-      case _ => false
-    }
-  }
+  // override def equals(other: Any): Boolean = {
+  //   other match {
+  //     case other: UniqueCompileInputs => this.hashCode == other.hashCode
+  //     case _ => false
+  //   }
+  // }
 }
 
 object UniqueCompileInputs {

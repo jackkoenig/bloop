@@ -20,6 +20,7 @@ import bloop.engine.State
 import bloop.engine.caches.LastSuccessfulResult
 import bloop.engine.tasks.compilation.FinalCompileResult
 import bloop.engine.tasks.compilation._
+import bloop.engine.tasks.compilation.CompileGatekeeper
 import bloop.io.AbsolutePath
 import bloop.io.ParallelOps
 import bloop.io.ParallelOps.CopyMode
@@ -534,9 +535,9 @@ object CompileTask {
           logger.debug(s"Skipping delete of empty classes dir ${previousClassesDir}")
           None
         } else if (currentlyUsedCounter != 0) {
-          logger.debug(
-            s"Skipping delete of $previousClassesDir, counter is $currentlyUsedCounter"
-          )
+          logger.debug(s"Skipping delete of $previousClassesDir, counter is $currentlyUsedCounter")
+          // Mark as orphan so a later decrement-to-zero can delete it
+          CompileGatekeeper.markOrphanDir(previousClassesDir, logger)
           None
         } else {
           val newClassesDir = products.newClassesDir
@@ -580,6 +581,8 @@ object CompileTask {
               if (inUse) {
                 val current = counterOpt.map(_.get()).getOrElse(-1)
                 logger.debug(s"Skipping delete of $classesDir at cleanup time, counter is $current")
+                // Mark as orphan; will be deleted when counter later reaches zero
+                CompileGatekeeper.markOrphanDir(classesDir, logger)
               } else {
                 logger.debug(s"Deleting contents of orphan dir $classesDir")
                 BloopPaths.delete(classesDir)

@@ -11,6 +11,7 @@ import bloop.task.Task
 import bloop.tracing.BraveTracer
 import monix.execution.atomic.{AtomicBoolean, AtomicInt}
 import monix.reactive.Observable
+import bloop.io.{Paths => BloopPaths}
 
 import java.util.concurrent.ConcurrentHashMap
 
@@ -31,6 +32,29 @@ object CompileGatekeeper {
   private val currentlyUsedClassesDirs = new ConcurrentHashMap[AbsolutePath, AtomicInt]()
   private val runningCompilations = new ConcurrentHashMap[UniqueCompileInputs, RunningCompilation]()
   private val lastSuccessfulResults = new ConcurrentHashMap[ProjectId, LastSuccessfulResult]()
+  private val orphanedClassesDirs = new ConcurrentHashMap[AbsolutePath, java.lang.Boolean]()
+
+  /** Mark a classes directory as orphaned (superseded) for later deletion. */
+  def markOrphanDir(dir: AbsolutePath, logger: Logger): Unit = {
+    orphanedClassesDirs.put(dir, java.lang.Boolean.TRUE)
+    logger.debug(s"Marked orphan classes dir for later deletion: $dir")
+  }
+
+  /** If `dir` is orphaned and its counter is zero, delete it now and unmark. */
+  def tryDeleteIfOrphanAndUnused(dir: AbsolutePath, logger: Logger): Unit = {
+    val counter = currentlyUsedClassesDirs.get(dir)
+    val count = if (counter == null) 0 else counter.get()
+    val isOrphan = orphanedClassesDirs.containsKey(dir)
+    if (isOrphan && count == 0) {
+      // Best-effort: remove first to avoid duplicate deletes from races
+      orphanedClassesDirs.remove(dir)
+      logger.debug(s"Deleting orphan dir now that counter is zero: $dir")
+      BloopPaths.delete(dir)
+    } else {
+      logger.debug(s"Not deleting $dir; orphan=$isOrphan counter=$count")
+    }
+  }
+
 
   /* -------------------------------------------------------------------------------------------- */
 
@@ -248,6 +272,7 @@ object CompileGatekeeper {
                   if (c != null) {
                     val newCount = c.decrementAndGet(1)
                     logger.debug(s"Decreasing dependency dir counter for ${dir} to ${newCount}")
+                    tryDeleteIfOrphanAndUnused(dir, logger)
                   } else {
                     logger.debug(s"Dependency dir counter missing on unpin: ${dir}")
                   }

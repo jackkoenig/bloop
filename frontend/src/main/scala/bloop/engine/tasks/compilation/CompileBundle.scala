@@ -179,10 +179,19 @@ object CompileBundle {
 
       // Dependency classpath is not yet complete, but the hashes only cares about jars
       import bloop.engine.ExecutionContext.ioScheduler
-      import compileDependenciesData.dependencyClasspath
       val out = options.ngout
+
+      // Filter out any known-empty classes directories before hashing to avoid
+      // creating input keys that reference dirs already cleaned up concurrently
+      val rawDependencyClasspath = compileDependenciesData.dependencyClasspath
+      val filteredDependencyClasspath = rawDependencyClasspath.filterNot(p => bloop.CompileOutPaths.hasEmptyClassesDir(p))
+      if (filteredDependencyClasspath.length != rawDependencyClasspath.length) {
+        val removed = rawDependencyClasspath.length - filteredDependencyClasspath.length
+        logger.debug(s"Filtered ${removed} empty classes dirs from classpath hashing for ${project.name}")
+      }
+
       val classpathHashesTask = bloop.io.ClasspathHasher
-        .hash(dependencyClasspath, 10, cancelCompilation, ioScheduler, logger, tracer, out)
+        .hash(filteredDependencyClasspath, 10, cancelCompilation, ioScheduler, logger, tracer, out)
         .executeOn(ioScheduler)
 
       val sourceHashesTask = tracer.traceTaskVerbose("discovering and hashing sources") { _ =>

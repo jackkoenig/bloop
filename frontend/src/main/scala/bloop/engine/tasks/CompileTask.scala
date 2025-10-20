@@ -36,6 +36,7 @@ import bloop.task.Task
 import bloop.tracing.BraveTracer
 import bloop.util.BestEffortUtils.BestEffortProducts
 import monix.execution.CancelableFuture
+import monix.execution.atomic.AtomicInt
 import monix.reactive.MulticastStrategy
 import monix.reactive.Observable
 import xsbti.compile.CompileAnalysis
@@ -566,7 +567,7 @@ object CompileTask {
       case _ => None
     }
 
-    def deleteOrphanDir(orphanDir: Option[AbsolutePath])(implicit
+    def deleteOrphanDir(orphanDir: Option[AbsolutePath], counterOpt: Option[AtomicInt])(implicit
         tracer: BraveTracer
     ): Task[Unit] = {
       tracer.trace("delete orphan dir") { _ =>
@@ -574,8 +575,15 @@ object CompileTask {
           case None => Task.unit
           case Some(classesDir) =>
             Task.eval {
-              logger.debug(s"Deleting contents of orphan dir $classesDir")
-              BloopPaths.delete(classesDir)
+              // Re-check counter at deletion time to avoid races with new compiles pinning this dir
+              val inUse = counterOpt.exists(_.get() != 0)
+              if (inUse) {
+                val current = counterOpt.map(_.get()).getOrElse(-1)
+                logger.debug(s"Skipping delete of $classesDir at cleanup time, counter is $current")
+              } else {
+                logger.debug(s"Deleting contents of orphan dir $classesDir")
+                BloopPaths.delete(classesDir)
+              }
             }.asyncBoundary
         }
       }
@@ -584,8 +592,8 @@ object CompileTask {
     Task
       .gatherUnordered(
         List(
-          deleteOrphanDir(previousReadOnlyToDelete),
-          deleteOrphanDir(previousBestEffortToDelete)
+          deleteOrphanDir(previousReadOnlyToDelete, Some(previousSuccessful.counterForClassesDir)),
+          deleteOrphanDir(previousBestEffortToDelete, None)
         )
       )
       .map(_ => ())

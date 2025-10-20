@@ -211,11 +211,50 @@ object CompileGatekeeper {
       // Replace client-specific last successful with the most recent result
       val mostRecentSuccessful = getMostRecentSuccessfulResultAtomically
 
+      // Pin dependency classes dirs to avoid orphan-deletion races while this compile runs
+      val pinnedDepDirs: List[AbsolutePath] = {
+        val deps = bundle.dependenciesData.dependencyClasspath.toList
+        deps.collect {
+          case p if p.exists && p.underlying.toFile.isDirectory && p.underlying.toString.contains("bloop-internal-classes") =>
+            // Bump or create counter for this dependency dir
+            currentlyUsedClassesDirs.compute(
+              p,
+              (_: AbsolutePath, counter: AtomicInt) => {
+                logger.debug(s"Pin dependency classes dir when scheduling: ${p}")
+                if (counter == null) {
+                  val init = AtomicInt(1)
+                  init
+                } else {
+                  val newCount = counter.incrementAndGet(1)
+                  logger.debug(s"Increasing dependency dir counter for ${p} to ${newCount}")
+                  counter
+                }
+              }
+            )
+            p
+        }
+      }
+
       val isUnsubscribed = AtomicBoolean(false)
       val newBundle = bundle.copy(lastSuccessful = mostRecentSuccessful)
       val compileAndUnsubscribe = tracer.trace("compile and unsubscribe") { _ =>
         compile(newBundle)
-          .doOnFinish(_ => Task(logger.observer.onComplete()))
+          .doOnFinish { _ =>
+            // Complete logger observer and then unpin dependency dirs
+            Task(logger.observer.onComplete()).flatMap { _ =>
+              Task.eval {
+                pinnedDepDirs.foreach { dir =>
+                  val c = currentlyUsedClassesDirs.get(dir)
+                  if (c != null) {
+                    val newCount = c.decrementAndGet(1)
+                    logger.debug(s"Decreasing dependency dir counter for ${dir} to ${newCount}")
+                  } else {
+                    logger.debug(s"Dependency dir counter missing on unpin: ${dir}")
+                  }
+                }
+              }
+            }
+          }
           .map { result =>
             // Unregister deduplication atomically and register last successful if any
             tracer.trace("process result atomically") { _ =>

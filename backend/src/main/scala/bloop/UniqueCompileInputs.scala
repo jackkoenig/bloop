@@ -28,12 +28,28 @@ case class UniqueCompileInputs(
     MurmurHash3.stringHash(originProjectPath, scalaJarsHashCode)
   }
 
-  // override def equals(other: Any): Boolean = {
-  //   other match {
-  //     case other: UniqueCompileInputs => this.hashCode == other.hashCode
-  //     case _ => false
-  //   }
-  // }
+  private def realEquals(that: UniqueCompileInputs): Boolean = {
+    sources.toSet == that.sources.toSet &&
+    classpath.toSet == that.classpath.toSet &&
+    options.toSet == that.options.toSet &&
+    scalaJars.toSet == that.scalaJars.toSet &&
+    originProjectPath == that.originProjectPath
+  }
+
+  override def equals(other: Any): Boolean = {
+    other match {
+      case other: UniqueCompileInputs =>
+        val used = this.hashCode == other.hashCode
+        val real = realEquals(other)
+        if (used != real) {
+          val msg = s"Equality issue! used = $used, real = $real\n${"-"*20}\n$this\n${"-"*20}\n$other\n${"-"*20}"
+          System.err.println(msg)
+          throw new Exception(msg)
+        }
+        used
+      case _ => false
+    }
+  }
 }
 
 object UniqueCompileInputs {

@@ -217,7 +217,16 @@ object ResultsCache {
 
                 orphanInternalDirs.foreach { orphanDir =>
                   try {
-                    Paths.delete(AbsolutePath(orphanDir))
+                    val dirAbs = AbsolutePath(orphanDir)
+                    val counterOpt = bloop.engine.tasks.compilation.CompileGatekeeper.getCounterForDir(dirAbs)
+                    val inUse = counterOpt.exists(_.get() != 0)
+                    if (inUse) {
+                      val current = counterOpt.map(_.get()).getOrElse(-1)
+                      logger.debug(s"Skipping delete of orphan dir $orphanDir; counter=$current")(DebugFilter.All)
+                      bloop.engine.tasks.compilation.CompileGatekeeper.markOrphanDir(dirAbs, logger)
+                    } else {
+                      Paths.delete(dirAbs)
+                    }
                   } catch {
                     case _: NoSuchFileException => ()
                     case NonFatal(t) =>

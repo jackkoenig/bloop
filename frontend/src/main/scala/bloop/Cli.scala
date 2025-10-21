@@ -468,7 +468,18 @@ object Cli {
       val deleteTasks = client.getCreatedCliDirectories.map { freshDir =>
         if (!freshDir.exists) Task.unit
         else {
-          Task.eval(Paths.delete(freshDir)).asyncBoundary
+          val abs = freshDir
+          val counterOpt = bloop.engine.tasks.compilation.CompileGatekeeper.getCounterForDir(abs)
+          val inUse = counterOpt.exists(_.get() != 0)
+          if (inUse) {
+            Task.eval {
+              val current = counterOpt.map(_.get()).getOrElse(-1)
+              logger.debug(s"Skipping delete of CLI dir $freshDir; counter=$current")
+              bloop.engine.tasks.compilation.CompileGatekeeper.markOrphanDir(abs, logger)
+            }.asyncBoundary
+          } else {
+            Task.eval(Paths.delete(freshDir)).asyncBoundary
+          }
         }
       }
 

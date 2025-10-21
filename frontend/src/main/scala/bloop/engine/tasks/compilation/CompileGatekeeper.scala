@@ -55,6 +55,11 @@ object CompileGatekeeper {
     }
   }
 
+  /** Get the shared counter for a given classes directory, if any. */
+  def getCounterForDir(dir: AbsolutePath): Option[AtomicInt] =
+    Option(currentlyUsedClassesDirs.get(dir))
+
+
 
   /* -------------------------------------------------------------------------------------------- */
 

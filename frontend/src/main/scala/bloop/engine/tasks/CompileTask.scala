@@ -568,15 +568,14 @@ object CompileTask {
       case _ => None
     }
 
-    def deleteOrphanDir(orphanDir: Option[AbsolutePath], counterOpt: Option[AtomicInt])(implicit
-        tracer: BraveTracer
-    ): Task[Unit] = {
+    def deleteOrphanDir(orphanDir: Option[AbsolutePath])(implicit tracer: BraveTracer): Task[Unit] = {
       tracer.trace("delete orphan dir") { _ =>
         orphanDir match {
           case None => Task.unit
           case Some(classesDir) =>
             Task.eval {
-              // Re-check counter at deletion time to avoid races with new compiles pinning this dir
+              // Look up the shared counter for this dir at deletion time to avoid stale counters
+              val counterOpt = CompileGatekeeper.getCounterForDir(classesDir)
               val inUse = counterOpt.exists(_.get() != 0)
               if (inUse) {
                 val current = counterOpt.map(_.get()).getOrElse(-1)
@@ -595,8 +594,8 @@ object CompileTask {
     Task
       .gatherUnordered(
         List(
-          deleteOrphanDir(previousReadOnlyToDelete, Some(previousSuccessful.counterForClassesDir)),
-          deleteOrphanDir(previousBestEffortToDelete, None)
+          deleteOrphanDir(previousReadOnlyToDelete),
+          deleteOrphanDir(previousBestEffortToDelete)
         )
       )
       .map(_ => ())

@@ -1711,4 +1711,108 @@ class BspCompileSpec(
     }
   }
 
+  test("internal classes directories are not deleted while still in use") {
+    TestUtil.withinWorkspace { workspace =>
+      val macroProject = TestProject(
+        workspace,
+        "macros",
+        List(
+          """/main/scala/SleepMacro.scala
+            |package macros
+            |
+            |import scala.reflect.macros.blackbox.Context
+            |import scala.language.experimental.macros
+            |
+            |object SleepMacro {
+            |  def sleep(): Unit = macro sleepImpl
+            |  def sleepImpl(c: Context)(): c.Expr[Unit] = {
+            |    import c.universe._
+            |    // Sleep to create compilation window
+            |    Thread.sleep(3000)
+            |    reify { () }
+            |  }
+            |}
+          """.stripMargin
+        )
+      )
+      // First project
+      val projectA = TestProject(
+        workspace,
+        "a",
+        List(
+          """/main/scala/a/A.scala
+            |package a
+            |object A {
+            |  def func(): String = "initial version"
+            |}
+        """.stripMargin
+        )
+      )
+      val projectB = TestProject(
+        workspace,
+        "b",
+        List(
+          """/main/scala/b/B.scala
+            |package b
+            |object B {
+            |  def func(): String = "prepended " + a.A.func()
+            |}
+        """.stripMargin
+        ),
+        List(projectA)
+      )
+
+      val projectSlow = TestProject(
+        workspace,
+        "slow",
+        List(
+          """/main/scala/slow/Slow.scala
+            |package slow
+            |object Slow {
+            |  def func(): Unit = {
+            |    macros.SleepMacro.sleep()
+            |    println("Slow compilation complete")
+            |  }
+            |}
+        """.stripMargin
+        ),
+        List(macroProject, projectA)
+      )
+
+      val projectC = TestProject(
+        workspace,
+        "c",
+        List(
+          """/main/scala/c/C.scala
+            |package c
+            |object C {
+            |  def func(): Unit = println(b.B.func())
+            |}
+        """.stripMargin
+        ),
+        List(projectSlow, projectB)
+      )
+
+      val logger = new RecordingLogger(ansiCodesSupported = false)
+      val projects = List(macroProject, projectA, projectB, projectSlow, projectC)
+      val configDir = TestProject.populateWorkspace(workspace, projects)
+      val bloopState = TestUtil.loadTestProject(configDir.underlying, logger)
+      val initialState = new TestState(bloopState)
+
+      // First issue compile request for project C which will compile A then B
+      val compilationTask = Task {
+        initialState.compile(projectC)
+      }.runAsync(bloop.engine.ExecutionContext.ioScheduler)
+
+      // Then compile A and B in order
+      val compiledA = initialState.compile(projectA)
+      compiledA.compile(projectB)
+
+      // Now check that projectC compiled correctly
+      val compiledC =
+        scala.concurrent.Await.result(compilationTask, FiniteDuration(20, TimeUnit.SECONDS))
+      assert(compiledC.status == ExitStatus.Ok)
+    }
+  }
+
 }
